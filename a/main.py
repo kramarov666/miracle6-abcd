@@ -4,7 +4,7 @@ import time
 
 from kafka import KafkaProducer
 
-
+#test comment
 SERVICE_NAME = "a"
 TOPIC = SERVICE_NAME
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
