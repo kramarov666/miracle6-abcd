@@ -62,11 +62,18 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Generate image tag
+        id: image
+        working-directory: ./${{ matrix.service }}
+        shell: bash
+        run: |
+          version="$(cat VERSION)"
+          short_sha="${GITHUB_SHA:0:8}"
+          echo "tag=${version}-${short_sha}" >> "$GITHUB_OUTPUT"
+
       - name: Build and push ${{ matrix.service }}
         uses: docker/build-push-action@v6
         with:
           context: ./${{ matrix.service }}
           push: ${{ github.event_name == 'push' }}
-          tags: |
-            kramarov555/abcd-project-${{ matrix.service }}:latest
-            kramarov555/abcd-project-${{ matrix.service }}:${{ github.sha }}
+          tags: kramarov555/abcd-project-${{ matrix.service }}:${{ steps.image.outputs.tag }}
