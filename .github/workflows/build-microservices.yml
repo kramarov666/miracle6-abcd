@@ -108,6 +108,7 @@ jobs:
           ref: ${{ github.sha }}
 
       - name: Update image tags for changed services
+        id: update-tags
         env:
           SERVICES: ${{ needs.changes.outputs.services }}
           SOURCE_SHA: ${{ github.sha }}
@@ -120,11 +121,14 @@ jobs:
 
           services = json.loads(os.environ["SERVICES"])
           source_sha = os.environ["SOURCE_SHA"]
+          if not services:
+              raise ValueError("No changed services were provided for deployment")
           if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
               raise ValueError(f"Invalid source commit SHA: {source_sha}")
 
           manifest = Path("abcd/kustomization.yaml")
           content = manifest.read_text(encoding="utf-8")
+          docker_tags = []
           for service in services:
               if service not in {"a", "b", "c", "d", "e"}:
                   raise ValueError(f"Unexpected service from change filter: {service}")
@@ -144,8 +148,15 @@ jobs:
                   raise ValueError(
                       f"Expected exactly one Kustomize image entry for {service}, found {replacements}"
                   )
+              docker_tags.append(f"{service}={tag}")
 
           manifest.write_text(content, encoding="utf-8")
+          primary_tag = docker_tags[0].split("=", 1)[1]
+          branch_suffix = re.sub(r"[^A-Za-z0-9-]", "-", primary_tag).strip("-")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"primary_tag={primary_tag}\n")
+              output.write(f"branch_suffix={branch_suffix}\n")
+              output.write(f"docker_tags={','.join(docker_tags)}\n")
           PY
 
       - name: Create deployment pull request
@@ -153,13 +164,13 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           base: main
-          branch: deploy/abcd-${{ github.sha }}
+          branch: deploy/abcd-${{ steps.update-tags.outputs.branch_suffix }}
           delete-branch: true
           add-paths: abcd/kustomization.yaml
-          commit-message: Deploy ABCD images from ${{ github.sha }}
-          title: Deploy ABCD images from ${{ github.sha }}
+          commit-message: Deploy ABCD Docker images ${{ steps.update-tags.outputs.primary_tag }}
+          title: Deploy ABCD Docker images ${{ steps.update-tags.outputs.primary_tag }}
           body: |
             Updates the Kustomize Docker image tags for services changed and built
             by the `miracle6-abcd` pipeline.
 
-            Source commit: ${{ github.sha }}
+            Docker image tags: ${{ steps.update-tags.outputs.docker_tags }}
