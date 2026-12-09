@@ -77,3 +77,89 @@ jobs:
           context: ./${{ matrix.service }}
           push: ${{ github.event_name == 'push' }}
           tags: kramarov555/abcd-project-${{ matrix.service }}:${{ steps.image.outputs.tag }}
+
+  deploy:
+    needs: [changes, build]
+    if: github.event_name == 'push' && needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: kramarov666
+          repositories: miracle6-k8s
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Check out Kubernetes repository
+        uses: actions/checkout@v4
+        with:
+          repository: kramarov666/miracle6-k8s
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Check out source commit
+        uses: actions/checkout@v4
+        with:
+          path: source
+          ref: ${{ github.sha }}
+
+      - name: Update image tags for changed services
+        env:
+          SERVICES: ${{ needs.changes.outputs.services }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          services = json.loads(os.environ["SERVICES"])
+          source_sha = os.environ["SOURCE_SHA"]
+          if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
+              raise ValueError(f"Invalid source commit SHA: {source_sha}")
+
+          manifest = Path("abcd/kustomization.yaml")
+          content = manifest.read_text(encoding="utf-8")
+          for service in services:
+              if service not in {"a", "b", "c", "d", "e"}:
+                  raise ValueError(f"Unexpected service from change filter: {service}")
+
+              version = (Path("source") / service / "VERSION").read_text(encoding="utf-8").strip()
+              tag = f"{version}-{source_sha[:8]}"
+              if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tag):
+                  raise ValueError(f"Invalid Docker image tag for service {service}: {tag}")
+
+              pattern = re.compile(
+                  rf"(?m)(^  - name: abcd-project-{service}\r?\n"
+                  rf"    newName: kramarov555/abcd-project-{service}\r?\n"
+                  rf"    newTag: )[^\r\n]+"
+              )
+              content, replacements = pattern.subn(lambda match: match.group(1) + tag, content)
+              if replacements != 1:
+                  raise ValueError(
+                      f"Expected exactly one Kustomize image entry for {service}, found {replacements}"
+                  )
+
+          manifest.write_text(content, encoding="utf-8")
+          PY
+
+      - name: Create deployment pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          base: main
+          branch: deploy/abcd-${{ github.sha }}
+          delete-branch: true
+          add-paths: abcd/kustomization.yaml
+          commit-message: Deploy ABCD images from ${{ github.sha }}
+          title: Deploy ABCD images from ${{ github.sha }}
+          body: |
+            Updates the Kustomize Docker image tags for services changed and built
+            by the `miracle6-abcd` pipeline.
+
+            Source commit: ${{ github.sha }}

@@ -10,3 +10,10 @@ characters of the commit SHA (for example, `v1.0.0-a1b2c3d4`).
 
 Configure the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
 with Docker Hub credentials that can push to the `kramarov555` repositories.
+
+On pushes that build images, the pipeline also opens a pull request in
+`kramarov666/miracle6-k8s` to update the matching image tags in
+`abcd/kustomization.yaml`. Configure `APP_ID` and `APP_PRIVATE_KEY` as Actions
+secrets in this repository. The GitHub App must be installed on
+`miracle6-k8s` with repository `Contents` and `Pull requests` permissions set
+to read and write.
