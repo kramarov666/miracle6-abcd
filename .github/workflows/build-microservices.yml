@@ -134,7 +134,7 @@ jobs:
           except KeyError:
               raise ValueError(f"Unexpected deployment branch: {source_branch}") from None
 
-          manifest = Path(f"abcd/base/overlays/{environment}/kustomization.yaml")
+          manifest = Path(f"abcd/overlays/{environment}/kustomization.yaml")
           content = manifest.read_text(encoding="utf-8")
           docker_tags = []
           for service in services:
