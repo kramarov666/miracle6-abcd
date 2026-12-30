@@ -112,6 +112,7 @@ jobs:
         env:
           SERVICES: ${{ needs.changes.outputs.services }}
           SOURCE_SHA: ${{ github.sha }}
+          SOURCE_BRANCH: ${{ github.ref_name }}
         run: |
           python3 - <<'PY'
           import json
@@ -121,12 +122,19 @@ jobs:
 
           services = json.loads(os.environ["SERVICES"])
           source_sha = os.environ["SOURCE_SHA"]
+          source_branch = os.environ["SOURCE_BRANCH"]
           if not services:
               raise ValueError("No changed services were provided for deployment")
           if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
               raise ValueError(f"Invalid source commit SHA: {source_sha}")
 
-          manifest = Path("abcd/kustomization.yaml")
+          environments = {"pipeline": "stg", "main": "prod"}
+          try:
+              environment = environments[source_branch]
+          except KeyError:
+              raise ValueError(f"Unexpected deployment branch: {source_branch}") from None
+
+          manifest = Path(f"abcd/base/overlays/{environment}/kustomization.yaml")
           content = manifest.read_text(encoding="utf-8")
           docker_tags = []
           for service in services:
@@ -154,19 +162,38 @@ jobs:
           primary_tag = docker_tags[0].split("=", 1)[1]
           branch_suffix = re.sub(r"[^A-Za-z0-9-]", "-", primary_tag).strip("-")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"environment={environment}\n")
+              output.write(f"manifest={manifest.as_posix()}\n")
               output.write(f"primary_tag={primary_tag}\n")
               output.write(f"branch_suffix={branch_suffix}\n")
               output.write(f"docker_tags={','.join(docker_tags)}\n")
           PY
 
+      - name: Commit staging deployment
+        if: github.ref_name == 'pipeline'
+        env:
+          MANIFEST: ${{ steps.update-tags.outputs.manifest }}
+          PRIMARY_TAG: ${{ steps.update-tags.outputs.primary_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$MANIFEST"
+          if git diff --cached --quiet; then
+            echo "No staging image tag changes to commit."
+            exit 0
+          fi
+          git commit -m "Deploy ABCD Docker images $PRIMARY_TAG to staging"
+          git push origin HEAD:main
+
       - name: Create deployment pull request
+        if: github.ref_name == 'main'
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ steps.app-token.outputs.token }}
           base: main
           branch: deploy/abcd-${{ steps.update-tags.outputs.branch_suffix }}
           delete-branch: true
-          add-paths: abcd/kustomization.yaml
+          add-paths: ${{ steps.update-tags.outputs.manifest }}
           commit-message: Deploy ABCD Docker images ${{ steps.update-tags.outputs.primary_tag }}
           title: Deploy ABCD Docker images ${{ steps.update-tags.outputs.primary_tag }}
           body: |
